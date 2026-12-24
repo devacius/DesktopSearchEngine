@@ -1,2 +1,2 @@
-PyPDF2 == 2.5.0
-python-docx == 0.8.11
+PyPDF2==2.5.0
+python-docx==1.2.0

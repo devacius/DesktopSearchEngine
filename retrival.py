@@ -1,48 +1,30 @@
-from DB_File import file_retrival,file_time_stamps_retrival,word_retrival
-import datetime
+import argparse
 
-# retieves the file names and extensions we searched
+from DB_File import database, search
+
+
+def display(query, filename=False, extension=None, db_path="desktopsearch.db"):
+    with database(db_path) as db:
+        for path, snippet in search(db, query, extension, filename):
+            print(path, snippet, sep="\t")
+
+
 def f_retrival(f_name):
+    display(f_name, filename=True)
 
-	rows = file_retrival(f_name)
-	updated_rows = []
-	for row in rows:
-		updated_rows.append(row[0])
-	rows = []
-	for row in updated_rows:
-		rows  += file_time_stamps_retrival(row)
-	rows.sort(key=lambda x: x[2],reverse=True)
-	for i in range(len(rows)):
-		if i > 5:
-			break
-		print(rows[i][1],datetime.datetime.fromtimestamp(rows[i][2]))
 
-# retrieves the words we searched
 def w_retrival(w_name):
-	rows = word_retrival(w_name)
-	updated_rows = []
-	for row in rows:
-		updated_rows.append(row[1])
-	rows = []
-	for row in updated_rows:
-		rows += file_time_stamps_retrival(row)
-	rows.sort(key=lambda x: x[2],reverse = True)
-	for i in range(len(rows)):
-		if i > 5:
-			break
-		print(rows[i][1],datetime.datetime.fromtimestamp(rows[i][2]))
+    display(w_name)
 
 
-
-if __name__ == '__main__':
-	print("Press 1 for file search or extension of file")
-	print("Press 2 for words search")
-	val = int(input())
-	if val == 1:
-		f_name = input("Enter file name:")
-		f_retrival(f_name.lower())
-	if val == 2:
-		print("Caution! You can enter maximum 3 words")
-		word = input("Enter the words:")
-		w_retrival(word.lower())
-
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("query", nargs="?")
+    parser.add_argument("--filename", action="store_true")
+    parser.add_argument("--ext")
+    parser.add_argument("--db", default="desktopsearch.db")
+    args = parser.parse_args()
+    if args.query is None:
+        args.filename = input("1 for filename, 2 for text: ") == "1"
+        args.query = input("Search: ")
+    display(args.query, args.filename, args.ext, args.db)
