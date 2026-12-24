@@ -1,84 +1,70 @@
-import glob
-import sys, os
-import time
-from Text_Extractor import PDF_Reader,Docx_Reader,txt_Reader
-from DB_File import create_db,insert_values_into_files_path,insert_values_into_word_path,\
-					insert_values_into_file_time_stamps
+import argparse
+import os
+import sys
+from pathlib import Path
 
-# we are taking the bigrams and trigrams
+from DB_File import database
+from Text_Extractor import extract
+
+
 def convert_2_Bi_trigrams(word_list):
-	bigrams,trigrams = [],[]
-	for i in range(len(word_list)-2):
-		val = word_list[i] + ' ' + word_list[i+1]
-		bigrams.append(val)
-	for i in range(len(word_list)-3):
-		val = word_list[i] + ' ' + word_list[i+1] + ' ' +word_list[i+2]
-		trigrams.append(val)	
-
-	return bigrams+trigrams
+    return [" ".join(word_list[i:i + n]) for n in (2, 3)
+            for i in range(len(word_list) - n + 1)]
 
 
-if __name__ == '__main__':
+def fail_walk(error):
+    raise error
 
 
-	Path_list = []
-
-	rootdir = input("Enter folder to be searched: ")
-	rootdir += "/"
-
-	# we are obtaining the files in the directory and subdirectories 
-	for path in glob.glob(f'{rootdir}**/*',recursive = True):
-		split_tup = os.path.splitext(path)
-		print(path)
-		if split_tup[1] == '.docx' or split_tup[1]== '.pdf' or split_tup[1] == '.txt':
-			Path_list.append(path)
-
-
-	create_db()# creates tables
-
-	# Processing the PDF files 
-	for path in Path_list:
-		split_tup = os.path.splitext(path)
-		file_name = split_tup[0].split("/")[-1]
-		if split_tup[1]== '.pdf':
-			time_stamp = os.path.getctime(path)
-			insert_values_into_files_path((file_name.lower(),path))# Pushing the file name and path into the DB
-			insert_values_into_files_path(('.pdf',path))# Pushing type of the file and path into DB
-			insert_values_into_file_time_stamps((file_name.lower(),path,time_stamp))# Pusing the file and time stamps(created time)
-			word_list = PDF_Reader(path)
-			word_list += convert_2_Bi_trigrams(word_list)
-			for word in word_list:
-				insert_values_into_word_path((word,path)) #Inserting the words(bigrams+trigrams) into the DB
-
-
-	for path in Path_list:
-		split_tup = os.path.splitext(path)
-		file_name = split_tup[0].split("/")[-1]
-		if split_tup[1]== '.docx':
-			time_stamp = os.path.getctime(path)
-			insert_values_into_files_path((file_name.lower(),path))# Pushing the file name and path into the DB
-			insert_values_into_files_path(('.docx',path))# Pushing type of the file and path into DB
-			insert_values_into_file_time_stamps((file_name.lower(),path,time_stamp))# Pusing the file and time stamps(created time)
-			word_list = Docx_Reader(path)
-			word_list += convert_2_Bi_trigrams(word_list)
-
-			for word in word_list:
-				insert_values_into_word_path((word,path))#Inserting the words(bigrams+trigrams) into the DB
-
-	for path in Path_list:
-		split_tup = os.path.splitext(path)
-		file_name = split_tup[0].split("/")[-1]
-		if split_tup[1]== '.txt':
-			time_stamp = os.path.getctime(path)
-			insert_values_into_files_path((file_name.lower(),path))# Pushing the file name and path into the DB
-			insert_values_into_files_path(('.txt',path))# Pushing type of the file and path into DB
-			insert_values_into_file_time_stamps((file_name.lower(),path,time_stamp))# Pusing the file and time stamps(created time)
-			word_list = txt_Reader(path)
-			word_list += convert_2_Bi_trigrams(word_list)
-
-			for word in word_list:
-				insert_values_into_word_path((word,path))#Inserting the words(bigrams+trigrams) into the DB
+def refresh(db, directory):
+    root = Path(directory).resolve(strict=True)
+    if not root.is_dir():
+        raise NotADirectoryError(root)
+    stats = dict(indexed=0, unchanged=0, removed=0, failed=0)
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        old = {path: (key, size, modified) for key, path, size, modified in db.execute(
+            "SELECT id,path,size,modified FROM documents WHERE root=?", (str(root),))}
+        for folder, _, names in os.walk(root, onerror=fail_walk):
+            for name in names:
+                path = Path(folder, name)
+                if path.suffix.lower() not in {".docx", ".txt", ".pdf"} or path.is_symlink():
+                    continue
+                key, size, modified = old.pop(str(path), (None, None, None))
+                try:
+                    stat = path.stat()
+                    if not path.is_file():
+                        continue
+                    if (size, modified) == (stat.st_size, stat.st_mtime_ns):
+                        stats["unchanged"] += 1
+                        continue
+                    body = extract(path)
+                except Exception as error:
+                    # A broken parser input must not remove the last good version.
+                    print(f"Skipped {path}: {type(error).__name__}", file=sys.stderr)
+                    stats["failed"] += 1
+                    continue
+                if key is not None:
+                    db.execute("DELETE FROM contents WHERE rowid=?", (key,))
+                cursor = db.execute("""INSERT OR REPLACE INTO documents
+                    (id,root,path,size,modified) VALUES(?,?,?,?,?)""",
+                    (key, str(root), str(path), stat.st_size, stat.st_mtime_ns))
+                db.execute("INSERT INTO contents(rowid,name,body) VALUES(?,?,?)",
+                           (cursor.lastrowid, name, body))
+                stats["indexed"] += 1
+        stale = [(row[0],) for row in old.values()]
+        db.executemany("DELETE FROM contents WHERE rowid=?", stale)
+        db.executemany("DELETE FROM documents WHERE id=?", stale)
+        stats["removed"] = len(stale)
+    return stats
 
 
-
-
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("folder", nargs="?")
+    parser.add_argument("--db", default="desktopsearch.db")
+    args = parser.parse_args()
+    with database(args.db) as connection:
+        result = refresh(connection, args.folder or input("Folder: "))
+        print(result)
+        sys.exit(int(result["failed"] > 0))

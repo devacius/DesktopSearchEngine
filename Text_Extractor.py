@@ -1,63 +1,21 @@
+from pathlib import Path
+
 from PyPDF2 import PdfReader
-import docx
-import re
-import nltk
-from nltk.corpus import stopwords 
-nltk.download('stopwords')
+from docx import Document
 
-# Reads the data from the PDF file
+
+def extract(path):
+    path = Path(path)
+    if path.suffix.lower() == ".pdf":
+        with path.open("rb") as stream:
+            return "\n".join(page.extract_text() or "" for page in PdfReader(stream).pages)
+    if path.suffix.lower() == ".docx":
+        return "\n".join(p.text for p in Document(path).paragraphs)
+    return path.read_text(encoding="utf-8-sig")
+
+
 def PDF_Reader(path):
-	text_list = []
-	reader = PdfReader(path)
-	number_of_pages = len(reader.pages)
-	for i in range(number_of_pages):
-		page = reader.pages[i]
-		text = page.extract_text()
-		text = re.sub('[^a-zA-Z0-9]+', ' ', text)
-		text = re.sub(" \d+", "", text)
-		text_list += text.split()
-	text_list = list(filter(lambda i: len(i) != 1 and len(i) != 2, text_list))
-	updated_list = []
-	stopword = stopwords.words('english')
-	for word in text_list:
-		if word.lower() not in stopword:
-			updated_list.append(word.lower())
-	return updated_list
-
-# Read the data from the doc file
-def Docx_Reader(path):
-	text_list = []
-	doc = docx.Document(path)
-	all_paras = doc.paragraphs
-	for para in all_paras:
-		text = re.sub('[^a-zA-Z0-9]+', ' ', para.text)
-		text = re.sub(" \d+", "", text)
-		text_list += text.split()
-	text_list = list(filter(lambda i: len(i) != 1 and len(i) != 2, text_list))
-	updated_list = []
-	stopword = stopwords.words('english')
-	for word in text_list:
-		if word.lower() not in stopword:
-			updated_list.append(word.lower())
-	return updated_list
-# reads the data from the txt files
-def txt_Reader(path):
-	text_list = []
-	with open(path,'r') as f:
-		text = f.read()
-		text = re.sub('[^a-zA-Z0-9]+', ' ', text)
-		text = re.sub(" \d+", "", text)
-		text_list += text.split()
-	text_list = list(filter(lambda i: len(i) != 1 and len(i) != 2, text_list))
-	updated_list = []
-	stopword = stopwords.words('english')
-	for word in text_list:
-		if word.lower() not in stopword:
-			updated_list.append(word.lower())
-	return updated_list
+    return extract(path).lower().split()
 
 
-
-
-
-
+Docx_Reader = txt_Reader = PDF_Reader
